@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Raiku - Transaction Highway Simulator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        .active-mode {
+            background-color: #4f46e5 !important;
+            color: white !important;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-200 flex flex-col items-center justify-center min-h-screen p-4">
+
+    <div class="w-full max-w-4xl mx-auto">
+        <!-- Header Section -->
+        <header class="text-center mb-6">
+            <h1 class="text-4xl font-bold text-white mb-2">Transaction Highway Simulator</h1>
+            <p class="text-lg text-gray-400">Visualizing the difference between a congested network and Raiku's open highways.</p>
+        </header>
+
+        <!-- Controls Section -->
+        <div class="bg-gray-800 p-4 rounded-xl shadow-lg mb-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div class="flex items-center gap-2">
+                <span class="font-semibold text-white">Select Network:</span>
+                <button id="solanaBtn" class="px-4 py-2 rounded-lg font-medium bg-gray-700 text-gray-300 hover:bg-indigo-500 transition-colors duration-200 active-mode">
+                    Solana Mainnet
+                </button>
+                <button id="raikuBtn" class="px-4 py-2 rounded-lg font-medium bg-gray-700 text-gray-300 hover:bg-indigo-500 transition-colors duration-200">
+                    Raiku Highway
+                </button>
+            </div>
+            <div class="flex items-center gap-4 w-full sm:w-auto">
+                <div class="flex items-center gap-2 text-sm w-full">
+                     <label for="txCount" class="font-medium whitespace-nowrap">TX Count:</label>
+                     <input type="range" id="txCount" min="50" max="300" value="150" class="w-full cursor-pointer">
+                     <span id="txCountLabel" class="font-bold w-12 text-center">150</span>
+                </div>
+                <button id="startBtn" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-6 rounded-lg transition-colors duration-200 whitespace-nowrap">
+                    Send Burst
+                </button>
+            </div>
+        </div>
+
+        <!-- Canvas for Simulation -->
+        <div class="bg-gray-800 rounded-xl shadow-lg p-2">
+            <canvas id="simulationCanvas" class="w-full h-64 rounded-lg"></canvas>
+        </div>
+
+        <!-- Stats Section -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4 text-center">
+            <div class="bg-gray-800 p-4 rounded-xl shadow-lg">
+                <p class="text-sm font-medium text-gray-400">Transactions/Sec</p>
+                <p id="tps" class="text-3xl font-bold text-white">0</p>
+            </div>
+            <div class="bg-gray-800 p-4 rounded-xl shadow-lg">
+                <p class="text-sm font-medium text-gray-400">Successful</p>
+                <p id="successfulTx" class="text-3xl font-bold text-green-500">0</p>
+            </div>
+            <div class="bg-gray-800 p-4 rounded-xl shadow-lg">
+                <p class="text-sm font-medium text-gray-400">Failed (Congestion)</p>
+                <p id="failedTx" class="text-3xl font-bold text-red-500">0</p>
+            </div>
+            <div class="bg-gray-800 p-4 rounded-xl shadow-lg">
+                <p class="text-sm font-medium text-gray-400">Avg. Time (ms)</p>
+                <p id="avgTime" class="text-3xl font-bold text-white">0</p>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // DOM Elements
+        const canvas = document.getElementById('simulationCanvas');
+        const ctx = canvas.getContext('2d');
+        const solanaBtn = document.getElementById('solanaBtn');
+        const raikuBtn = document.getElementById('raikuBtn');
+        const startBtn = document.getElementById('startBtn');
+        const txCountSlider = document.getElementById('txCount');
+        const txCountLabel = document.getElementById('txCountLabel');
+
+        // Stats Display
+        const tpsDisplay = document.getElementById('tps');
+        const successfulTxDisplay = document.getElementById('successfulTx');
+        const failedTxDisplay = document.getElementById('failedTx');
+        const avgTimeDisplay = document.getElementById('avgTime');
+        
+        // Simulation State
+        let mode = 'solana'; // 'solana' or 'raiku'
+        let transactions = [];
+        let animationFrameId;
+        
+        // Stats variables
+        let successfulTx = 0;
+        let failedTx = 0;
+        let totalTime = 0;
+        let completedTx = 0;
+        let startTime = 0;
+
+        // Resize canvas to fit its container
+        function resizeCanvas() {
+            const container = canvas.parentElement;
+            canvas.width = container.clientWidth;
+            canvas.height = 256; // Fixed height
+            drawBackground();
+        }
+
+        // Car object
+        class Transaction {
+            constructor(y, lane) {
+                this.x = 0;
+                this.y = y;
+                this.size = 8;
+                this.speed = Math.random() * 2 + 2; // Base speed
+                this.color = '#3b82f6'; // Blue for pending
+                this.lane = lane;
+                this.startTime = performance.now();
+                this.status = 'pending';
+            }
+
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x, this.y - this.size / 2, this.size * 2, this.size);
+            }
+
+            update() {
+                if (this.status !== 'pending') return;
+                
+                let currentSpeed = this.speed;
+
+                // --- CORE SIMULATION LOGIC ---
+                if (mode === 'solana') {
+                    // Check for congestion: look at cars in front
+                    let carInFront = false;
+                    for (let other of transactions) {
+                        if (other !== this && other.status === 'pending' && other.x > this.x && (other.x - this.x) < 20 && Math.abs(other.y - this.y) < 5) {
+                           carInFront = true;
+                           currentSpeed *= 0.1; // Drastically slow down
+                           break;
+                        }
+                    }
+                    // Randomly fail transactions due to congestion
+                    if (carInFront && Math.random() < 0.001) {
+                        this.status = 'failed';
+                        this.color = '#ef4444'; // Red for failed
+                        failedTx++;
+                        completedTx++;
+                    }
+                }
+                // For 'raiku', cars just go full speed. No congestion checks.
+
+                this.x += currentSpeed;
+
+                // Check if transaction is complete
+                if (this.x > canvas.width) {
+                    this.status = 'success';
+                    this.color = '#22c55e'; // Green for success
+                    successfulTx++;
+                    completedTx++;
+                    totalTime += performance.now() - this.startTime;
+                }
+            }
+        }
+
+        function drawBackground() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            // Background color
+            ctx.fillStyle = '#1f2937'; // gray-800
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Draw lanes
+            ctx.strokeStyle = '#4b5563'; // gray-600
+            ctx.lineWidth = 2;
+            ctx.setLineDash([10, 10]);
+
+            if (mode === 'solana') {
+                const laneY = canvas.height / 2;
+                ctx.beginPath();
+                ctx.moveTo(0, laneY);
+                ctx.lineTo(canvas.width, laneY);
+                ctx.stroke();
+            } else { // raiku
+                const numLanes = 5;
+                for (let i = 1; i <= numLanes; i++) {
+                    const laneY = (canvas.height / (numLanes + 1)) * i;
+                    ctx.beginPath();
+                    ctx.moveTo(0, laneY);
+                    ctx.lineTo(canvas.width, laneY);
+                    ctx.stroke();
+                }
+            }
+             ctx.setLineDash([]);
+        }
+
+        function startSimulation() {
+            if (animationFrameId) {
+                cancelAnimationFrame(animationFrameId);
+            }
+            
+            // Reset state
+            transactions = [];
+            successfulTx = 0;
+            failedTx = 0;
+            totalTime = 0;
+            completedTx = 0;
+            startTime = performance.now();
+            
+            const numTransactions = parseInt(txCountSlider.value);
+
+            if (mode === 'solana') {
+                const laneY = canvas.height / 2;
+                for (let i = 0; i < numTransactions; i++) {
+                    // Stagger starting positions slightly to create a burst effect
+                    const yOffset = (Math.random() - 0.5) * 10;
+                    transactions.push(new Transaction(laneY + yOffset, 0));
+                }
+            } else { // raiku
+                const numLanes = 5;
+                for (let i = 0; i < numTransactions; i++) {
+                    const laneIndex = i % numLanes;
+                    const laneY = (canvas.height / (numLanes + 1)) * (laneIndex + 1);
+                    transactions.push(new Transaction(laneY, laneIndex));
+                }
+            }
+
+            animate();
+        }
+
+        function updateStats() {
+            const elapsedTime = (performance.now() - startTime) / 1000; // in seconds
+            const tps = elapsedTime > 0 ? (successfulTx / elapsedTime).toFixed(0) : 0;
+            const avgTime = completedTx > 0 ? (totalTime / completedTx).toFixed(0) : 0;
+            
+            tpsDisplay.textContent = tps;
+            successfulTxDisplay.textContent = successfulTx;
+            failedTxDisplay.textContent = failedTx;
+            avgTimeDisplay.textContent = avgTime;
+        }
+
+        function animate() {
+            drawBackground();
+            
+            transactions.forEach(tx => {
+                tx.update();
+                tx.draw();
+            });
+
+            updateStats();
+            
+            // Stop animation when all transactions are done
+            if (completedTx < transactions.length) {
+                animationFrameId = requestAnimationFrame(animate);
+            }
+        }
+
+        // Event Listeners
+        window.addEventListener('resize', resizeCanvas);
+
+        solanaBtn.addEventListener('click', () => {
+            mode = 'solana';
+            solanaBtn.classList.add('active-mode');
+            raikuBtn.classList.remove('active-mode');
+            drawBackground();
+        });
+
+        raikuBtn.addEventListener('click', () => {
+            mode = 'raiku';
+            raikuBtn.classList.add('active-mode');
+            solanaBtn.classList.remove('active-mode');
+            drawBackground();
+        });
+
+        txCountSlider.addEventListener('input', (e) => {
+            txCountLabel.textContent = e.target.value;
+        });
+
+        startBtn.addEventListener('click', startSimulation);
+
+        // Initial setup
+        resizeCanvas();
+    </script>
+</body>
+</html>
